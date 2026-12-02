@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ежедневник</title>
+<meta name="description" content="Ежедневник по методике «Тайм-драйв»: жёсткие встречи, гибкие задачи, лягушка дня, слоны и бифштексы. Работает без интернета.">
+<meta name="theme-color" id="tc" content="#ffffff">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Ежедневник">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="style.css">
+<script>
+  // Тема до первой отрисовки, чтобы не мигало.
+  try { var p = (JSON.parse(localStorage.getItem('tdrive-v1')) || {}).prefs || {}; if (p.theme === 'light' || p.theme === 'dark') document.documentElement.dataset.theme = p.theme; } catch (e) {}
+</script>
+</head>
+<body>
+<header><div class="wrap top">
+  <div class="brand" id="brand">Ежедневник<span>·</span></div>
+  <nav class="topnav" id="topnav" aria-label="Разделы"></nav>
+  <button type="button" class="btn menubtn" id="menubtn" data-a="menu" aria-label="Меню"></button>
+</div></header>
+<main class="wrap" id="app"></main>
+<nav class="tabbar" id="tabbar" aria-label="Разделы"></nav>
+<div class="drawer" id="drawer" hidden><aside class="panel" id="panel" role="dialog" aria-modal="true"></aside></div>
+<div class="toast" id="toast" role="status" hidden></div>
+<script src="config.js"></script>
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
