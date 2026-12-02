@@ -99,7 +99,7 @@ function migrate(s) {
   p.gEmail = p.gEmail || '';
   p.lastSync = p.lastSync || 0;
   Object.values(s.days).forEach((D) => {
-    D.hard = D.hard || []; D.flex = D.flex || []; D.budget = D.budget || []; D.joys = D.joys || [];
+    D.hard = (D.hard || []).map((h) => ({ ...h, dur: h.dur || 60 })); D.flex = D.flex || []; D.budget = D.budget || []; D.joys = D.joys || [];
     D.frog = D.frog || { text: '', done: false }; D.memo = D.memo || '';
   });
 }
@@ -184,10 +184,45 @@ const addBtn = () => `<button class="btn icon" aria-label="${esc(t('add'))}">+</
 const delBtn = (attrs) => `<button class="del" ${attrs} aria-label="${esc(t('del'))}">×</button>`;
 const ck = (attrs, on) => `<input type="checkbox" class="ck" ${attrs} ${on ? 'checked' : ''} aria-label="${esc(t('done'))}">`;
 function li(kind, it, extra = '') {
-  return `<li class="${it.done ? 'done' : ''} ${it.pri ? 'pri' : ''}">${ck(`data-a="tog" data-k="${kind}" data-id="${it.id}"`, it.done)}<span class="x">${esc(it.text)}</span><span class="acts">${extra}${delBtn(`data-a="del" data-k="${kind}" data-id="${it.id}"`)}</span></li>`;
+  return `<li class="${it.done ? 'done' : ''} ${it.pri ? 'pri' : ''}">${ck(`data-a="tog" data-k="${kind}" data-id="${it.id}"`, it.done)}<span class="x ed" data-a="edit" data-k="${kind}" data-id="${it.id}">${esc(it.text)}</span><span class="acts">${extra}${delBtn(`data-a="del" data-k="${kind}" data-id="${it.id}"`)}</span></li>`;
 }
 const steaksFor = (d) => { const r = []; S.goals.forEach((g) => g.steps.forEach((s) => { if (s.date === d) r.push({ g, s }); })); return r; };
 const pageHead = (title, sub, right = '') => `<div class="datebar"><div><h1>${title}</h1>${sub ? `<div class="sub">${sub}</div>` : ''}</div>${right}</div>`;
+
+// ---------- time grid ----------
+const HH = 60; // пикселей на час
+const toMin = (x) => { const [h, m] = String(x).split(':').map(Number); return (h || 0) * 60 + (m || 0); };
+const fromMin = (m) => (m >= 1440 ? '24:00' : pad(Math.floor(m / 60)) + ':' + pad(m % 60));
+const span = (s, d) => fromMin(s) + '–' + fromMin(Math.min(s + d, 1440));
+function timeline(D, nowMin) {
+  const ev = [
+    ...D.hard.map((h) => ({ k: 'hard', it: h, s: toMin(h.time), d: h.dur || 60 })),
+    ...D.budget.filter((b) => b.time).map((b) => ({ k: 'budget', it: b, s: toMin(b.time), d: b.min || 60 })),
+  ].sort((a, b) => a.s - b.s || b.d - a.d);
+  // Пересекающиеся встречи встают рядом, в колонки.
+  const clusters = []; let cl = [], end = -1;
+  ev.forEach((e) => { if (cl.length && e.s >= end) { clusters.push(cl); cl = []; } cl.push(e); end = Math.max(end, e.s + e.d); });
+  if (cl.length) clusters.push(cl);
+  clusters.forEach((c) => { const cols = []; c.forEach((e) => { let i = cols.findIndex((x) => x <= e.s); if (i < 0) { i = cols.length; cols.push(0); } cols[i] = e.s + e.d; e.col = i; }); c.forEach((e) => { e.n = cols.length; }); });
+  let lo = 0, hi = 24;
+  if (!S.prefs.allHours) {
+    const nowH = nowMin >= 0 ? Math.floor(nowMin / 60) : null;
+    lo = Math.min(8, ...ev.map((e) => Math.floor(e.s / 60)), ...(nowH !== null ? [nowH] : []));
+    hi = Math.min(24, Math.max(19, ...ev.map((e) => Math.ceil((e.s + e.d) / 60)), ...(nowH !== null ? [nowH + 1] : [])));
+  }
+  let lines = '';
+  for (let h = lo; h <= hi; h++) lines += `<div class="tl-h" style="top:${(h - lo) * HH}px">${h < hi ? `<span>${pad(h)}:00</span>` : ''}</div>`;
+  const now = nowMin >= 0 && nowMin >= lo * 60 && nowMin <= hi * 60 ? `<div class="tl-now" style="top:${(nowMin / 60 - lo) * HH}px"></div>` : '';
+  const blocks = ev.map((e) => {
+    const top = (e.s / 60 - lo) * HH, hgt = Math.max((e.d / 60) * HH, 24);
+    return `<div class="tl-ev ${e.k === 'budget' ? 'bud' : ''} ${e.it.done ? 'done' : ''} ${hgt < 46 ? 'short' : ''}" data-k="${e.k}" data-id="${e.it.id}" data-s="${e.s}" data-d="${e.d}" style="top:${top}px;height:${hgt}px;left:calc(${e.col} * 100% / ${e.n});width:calc(100% / ${e.n} - 4px);--lines:${Math.max(1, Math.floor((hgt - 14) / 20))}">
+      <div class="rz rz-t" data-rz="t"></div>
+      ${ck(`data-a="tog" data-k="${e.k}" data-id="${e.it.id}"`, e.it.done)}
+      <div class="tl-tx"><span class="t" data-rz="m" title="${esc(t('dragHint'))}">${span(e.s, e.d)}</span> <span class="x ed" data-a="edit" data-k="${e.k}" data-id="${e.it.id}">${esc(e.it.text)}</span></div>
+      <div class="rz rz-b" data-rz="b"></div></div>`;
+  }).join('');
+  return `<div class="tl" data-lo="${lo}" style="height:${(hi - lo) * HH}px">${lines}<div class="tl-area" data-a="tlempty">${now}${blocks}</div></div>`;
+}
 
 // ---------- views ----------
 let cur = TODAY, ctxSel = '', view = 'day', armed = '';
@@ -198,14 +233,7 @@ function viewDay() {
   const prev = S.days[shift(cur, -1)];
   const left = prev ? [...prev.flex, ...prev.budget].filter((x) => !x.done && !x.moved) : [];
   const items = [...D.hard.map((h) => ({ ...h, k: 'hard' })), ...D.budget.filter((b) => b.time).map((b) => ({ ...b, k: 'budget' }))];
-  const hourOf = (i) => +i.time.split(':')[0];
-  let hrs;
-  if (S.prefs.allHours) { const lo = Math.min(7, ...items.map(hourOf)); hrs = []; for (let h = lo; h <= 23; h++) hrs.push(h); }
-  else { hrs = [...new Set([...items.map(hourOf), ...(nowH >= 0 ? [nowH] : [])])].sort((a, b) => a - b); }
-  const grid = hrs.map((h) => {
-    const at = items.filter((i) => hourOf(i) === h).sort((a, b) => a.time.localeCompare(b.time));
-    return `<div class="hr">${pad(h)}:00</div><div class="slot ${h === nowH ? 'now' : ''}">${at.map((i) => `<div class="ev ${i.k === 'budget' ? 'bud' : ''} ${i.done ? 'done' : ''}">${ck(`data-a="tog" data-k="${i.k}" data-id="${i.id}"`, i.done)}<span class="t">${esc(i.time)}</span><span class="x">${esc(i.text)}${i.k === 'budget' ? ` <span class="tag min">${i.min} ${t('min')}</span>` : ''}</span>${delBtn(`data-a="del" data-k="${i.k}" data-id="${i.id}"`)}</div>`).join('')}</div>`;
-  }).join('');
+  const nowMin = cur === TODAY ? new Date().getHours() * 60 + new Date().getMinutes() : -1;
   const st = steaksFor(cur);
   const all = [...D.hard, ...D.flex, ...D.budget], dn = all.filter((x) => x.done).length;
   const tip = L.tips[Math.floor(parse(cur).getTime() / 864e5) % L.tips.length];
@@ -213,14 +241,14 @@ function viewDay() {
   const undone = (a) => a.filter((x) => !x.done).length;
   const nh = Math.min(Math.max(nowH + 1, 8), 22);
 
-  const hardBody = `${items.length || nowH >= 0 || S.prefs.allHours ? `<div class="hours">${grid}</div>` : `<p class="empty">${t('noHard')}</p>`}
+  const hardBody = `${timeline(D, nowMin)}${items.length ? '' : `<p class="empty">${t('noHard')}</p>`}
     <button type="button" class="linkbtn" data-a="hours">${S.prefs.allHours ? t('busyHours') : t('allHours')}</button>
     <form class="add" data-f="hard"><input type="time" id="h-time" required value="${pad(nh)}:00" aria-label="${esc(t('time'))}"><input type="text" id="h-text" placeholder="${esc(t('hardPh'))}" required>${addBtn()}</form>`;
   const flexBody = `<ul class="list">${D.flex.length ? D.flex.slice().sort((a, b) => (b.pri - a.pri) || (a.done - b.done)).map((f) => li('flex', f, `<span class="tag">${esc(f.ctx || '—')}</span><button class="star ${f.pri ? 'on' : ''}" data-a="pri" data-id="${f.id}" aria-label="${esc(t('priority'))}">★</button>`)).join('') : `<li class="empty">${t('flexEmpty')}</li>`}</ul>
     <form class="add" data-f="flex"><input type="text" id="f-text" placeholder="${esc(t('flexPh'))}" required><select id="f-ctx" aria-label="${esc(t('ctxLabel'))}">${S.ctx.map((c) => `<option>${esc(c)}</option>`).join('')}</select>${addBtn()}</form>`;
   const budBody = `<ul class="list">${D.budget.length ? D.budget.map((b) => li('budget', b, `${b.time ? `<span class="when">${esc(b.time)}</span>` : ''}<span class="tag min">${b.min} ${t('min')}</span>`)).join('') : `<li class="empty">${t('budgetEmpty')}</li>`}</ul>
     <form class="add" data-f="budget"><input type="text" id="b-text" placeholder="${esc(t('taskPh'))}" required><input type="number" id="b-min" min="5" step="5" value="60" aria-label="${esc(t('minutes'))}"><input type="time" id="b-time" aria-label="${esc(t('whenOpt'))}">${addBtn()}</form>`;
-  const stBody = `<ul class="list">${st.length ? st.map(({ g, s }) => `<li class="${s.done ? 'done' : ''}">${ck(`data-a="step" data-g="${g.id}" data-id="${s.id}"`, s.done)}<span class="x">${esc(s.text)}</span><span class="acts"><span class="tag min">${esc(g.title)}</span></span></li>`).join('') : `<li class="empty">${t('steaksEmpty')}</li>`}</ul>
+  const stBody = `<ul class="list">${st.length ? st.map(({ g, s }) => `<li class="${s.done ? 'done' : ''}">${ck(`data-a="step" data-g="${g.id}" data-id="${s.id}"`, s.done)}<span class="x ed" data-a="edit" data-k="step" data-g="${g.id}" data-id="${s.id}">${esc(s.text)}</span><span class="acts"><span class="tag min">${esc(g.title)}</span></span></li>`).join('') : `<li class="empty">${t('steaksEmpty')}</li>`}</ul>
     ${S.goals.length ? `<form class="add" data-f="steak"><select id="s-goal" aria-label="${esc(t('goalLabel'))}">${S.goals.map((g) => `<option value="${g.id}">${esc(g.title)}</option>`).join('')}</select><input type="text" id="s-text" placeholder="${esc(t('steakPh'))}" required>${addBtn()}</form>` : `<p class="empty">${t('needGoal')}</p>`}`;
   const joyBody = `<ul class="list">${D.joys.length ? D.joys.map((j) => li('joys', j)).join('') : `<li class="empty">${t('joysEmpty')}</li>`}</ul>
     <form class="add" data-f="joys"><input type="text" id="j-text" placeholder="${esc(t('joyPh'))}" required>${addBtn()}</form>`;
@@ -258,7 +286,7 @@ function viewWeek() {
   for (let i = 0; i < 7; i++) {
     const k = shift(mon, i), D = S.days[k] || { hard: [], flex: [], budget: [], frog: {} };
     const it = [
-      ...D.hard.slice().sort((a, b) => a.time.localeCompare(b.time)).map((h) => `<div class="i h ${h.done ? 'dn' : ''}">${esc(h.time)} ${esc(h.text)}</div>`),
+      ...D.hard.slice().sort((a, b) => a.time.localeCompare(b.time)).map((h) => `<div class="i h ${h.done ? 'dn' : ''}">${span(toMin(h.time), h.dur || 60)} ${esc(h.text)}</div>`),
       ...(D.frog && D.frog.text ? [`<div class="i g ${D.frog.done ? 'dn' : ''}">${t('frogPrefix')}${esc(D.frog.text)}</div>`] : []),
       ...D.budget.map((b) => `<div class="i b ${b.done ? 'dn' : ''}">${esc(b.text)} · ${b.min}${t('minShort')}</div>`),
       ...D.flex.map((f) => `<div class="i ${f.done ? 'dn' : ''}">${f.pri ? '★ ' : ''}${esc(f.text)}</div>`),
@@ -279,7 +307,7 @@ function viewFrogs() {
   ].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 60);
   const w = (f) => { const n = Math.max(0, daysBetween(f.created, TODAY)); return t('waiting', n + ' ' + plural(n, L.days)); };
   return pageHead(t('nav.frogs'), t('frogsSub'))
-    + `<div class="row2" style="margin-top:0"><div class="card">${sec('frogs-wait', t('frogsWaiting'), `<ul class="list">${waiting.length ? waiting.map((f) => `<li>${ck(`data-a="frogdone" data-id="${f.id}"`, false)}<span class="x">${esc(f.text)}<br><span class="when">${w(f)}</span></span><span class="acts">${todayFrog.frogId === f.id ? `<span class="tag green">${t('isTodayFrog')}</span>` : `<button class="btn sm" data-a="mkfrog" data-id="${f.id}" title="${esc(t('makeFrogFull'))}">${t('makeFrog')}</button>`}${delBtn(`data-a="frogdel" data-id="${f.id}"`)}</span></li>`).join('') : `<li class="empty">${t('frogsEmpty')}</li>`}</ul>
+    + `<div class="row2" style="margin-top:0"><div class="card">${sec('frogs-wait', t('frogsWaiting'), `<ul class="list">${waiting.length ? waiting.map((f) => `<li>${ck(`data-a="frogdone" data-id="${f.id}"`, false)}<span class="x"><span class="ed" data-a="edit" data-k="frogitem" data-id="${f.id}">${esc(f.text)}</span><br><span class="when">${w(f)}</span></span><span class="acts">${todayFrog.frogId === f.id ? `<span class="tag green">${t('isTodayFrog')}</span>` : `<button class="btn sm" data-a="mkfrog" data-id="${f.id}" title="${esc(t('makeFrogFull'))}">${t('makeFrog')}</button>`}${delBtn(`data-a="frogdel" data-id="${f.id}"`)}</span></li>`).join('') : `<li class="empty">${t('frogsEmpty')}</li>`}</ul>
       <form class="add" data-f="frog"><input type="text" id="fr-text" placeholder="${esc(t('frogAddPh'))}" required>${addBtn()}</form>`, { count: waiting.length })}</div>
       <div class="card">${sec('frogs-eaten', t('frogsEaten'), `<ul class="list">${eaten.length ? eaten.map((e) => `<li class="done"><span class="x">${esc(e.text)}</span><span class="when">${t('eatenOn', human(e.date))}</span></li>`).join('') : `<li class="empty">${t('eatenEmpty')}</li>`}</ul>`, { count: eaten.length, open: eaten.length > 0 })}</div></div>`;
 }
@@ -292,9 +320,9 @@ function viewGoals() {
     const d = g.steps.filter((s) => s.done).length, p = g.steps.length ? Math.round((d / g.steps.length) * 100) : 0;
     const body = `${g.why ? `<p class="why">${esc(g.why)}</p>` : ''}
       <div class="stats"><span>${t('eatenPct', `<b>${p}</b>`)}</span>${g.due ? `<span>${t('until', human(g.due))}</span>` : ''}</div><div class="bar"><i style="width:${p}%"></i></div>
-      <ul class="list">${g.steps.map((s) => `<li class="${s.done ? 'done' : ''}">${ck(`data-a="step" data-g="${g.id}" data-id="${s.id}"`, s.done)}<span class="x">${esc(s.text)}</span><span class="acts"><input type="date" class="datein" data-a="sdate" data-g="${g.id}" data-id="${s.id}" value="${s.date}" aria-label="${esc(t('stepDate'))}">${delBtn(`data-a="sdel" data-g="${g.id}" data-id="${s.id}"`)}</span></li>`).join('')}</ul>
+      <ul class="list">${g.steps.map((s) => `<li class="${s.done ? 'done' : ''}">${ck(`data-a="step" data-g="${g.id}" data-id="${s.id}"`, s.done)}<span class="x ed" data-a="edit" data-k="step" data-g="${g.id}" data-id="${s.id}">${esc(s.text)}</span><span class="acts"><input type="date" class="datein" data-a="sdate" data-g="${g.id}" data-id="${s.id}" value="${s.date}" aria-label="${esc(t('stepDate'))}">${delBtn(`data-a="sdel" data-g="${g.id}" data-id="${s.id}"`)}</span></li>`).join('')}</ul>
       <form class="add" data-f="step" data-g="${g.id}"><input type="text" placeholder="${esc(t('newSteak'))}" required>${addBtn()}</form>
-      <p style="margin:12px 0 0"><button class="btn sm red" data-a="gdel" data-g="${g.id}">${armed === 'g' + g.id ? t('confirmAgain') : t('delGoal')}</button></p>`;
+      <p style="margin:12px 0 0;display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" data-a="edit" data-k="goal" data-id="${g.id}">${t('edit')}</button><button class="btn sm red" data-a="gdel" data-g="${g.id}">${armed === 'g' + g.id ? t('confirmAgain') : t('delGoal')}</button></p>`;
     return `<div class="card goal">${sec('g:' + g.id, esc(g.title), body, { hint: t('ofN', d, g.steps.length), open: !many || i === 0 })}</div>`;
   }).join('');
   return pageHead(t('nav.goals'), t('goalsSub')) + goalsTabs('goals')
@@ -313,7 +341,7 @@ function viewSteaks() {
     ['nodate', t('grpNoDate'), '', all.filter(({ s }) => !s.done && !s.date)],
     ['done', t('grpDone'), 'green', all.filter(({ s }) => s.done)],
   ];
-  const row = ({ g, s }) => `<li class="${s.done ? 'done' : ''}">${ck(`data-a="step" data-g="${g.id}" data-id="${s.id}"`, s.done)}<span class="x">${esc(s.text)}</span><span class="acts"><span class="tag min">${esc(g.title)}</span>${!s.done && s.date !== TODAY ? `<button class="btn sm" data-a="steaktoday" data-g="${g.id}" data-id="${s.id}">${t('toToday')}</button>` : ''}<input type="date" class="datein" data-a="sdate" data-g="${g.id}" data-id="${s.id}" value="${s.date}" aria-label="${esc(t('stepDate'))}"></span></li>`;
+  const row = ({ g, s }) => `<li class="${s.done ? 'done' : ''}">${ck(`data-a="step" data-g="${g.id}" data-id="${s.id}"`, s.done)}<span class="x ed" data-a="edit" data-k="step" data-g="${g.id}" data-id="${s.id}">${esc(s.text)}</span><span class="acts"><span class="tag min">${esc(g.title)}</span>${!s.done && s.date !== TODAY ? `<button class="btn sm" data-a="steaktoday" data-g="${g.id}" data-id="${s.id}">${t('toToday')}</button>` : ''}<input type="date" class="datein" data-a="sdate" data-g="${g.id}" data-id="${s.id}" value="${s.date}" aria-label="${esc(t('stepDate'))}"></span></li>`;
   const body = all.length ? groups.filter((gr) => gr[3].length).map(([k, title, cls, items]) => `<div class="card">${sec('st:' + k, `<span class="group-h ${cls}" style="margin:0">${title}</span>`, `<ul class="list">${items.map(row).join('')}</ul>`, { count: items.length, open: k !== 'done' })}</div>`).join('') : `<p class="empty">${t('noSteaks')}</p>`;
   return pageHead(t('nav.goals'), t('goalsSub')) + goalsTabs('steaks') + body;
 }
@@ -420,7 +448,19 @@ document.addEventListener('click', (e) => {
   const a = el.dataset.a, D = day(cur);
   if (el.tagName === 'INPUT' && el.type === 'date') return;
   const done = () => { touch(); render(); };
+  if (suppressClick) { e.preventDefault(); return; }
   switch (a) {
+    case 'edit': e.preventDefault(); openEdit(el.dataset.k, el.dataset.id, el.dataset.g); return;
+    case 'tlempty': {
+      if (e.target.closest('.tl-ev')) return;
+      const lo = +el.closest('.tl').dataset.lo, y = e.clientY - el.getBoundingClientRect().top;
+      const m = Math.max(0, Math.min(1425, lo * 60 + Math.floor((y / HH) * 4) * 15));
+      const ti = document.getElementById('h-time'), tx = document.getElementById('h-text');
+      if (ti && tx) { ti.value = fromMin(m); tx.focus(); tx.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+      return;
+    }
+    case 'eclose': closeEdit(); return;
+    case 'edel': if (armed !== 'edel') { armed = 'edel'; el.textContent = t('confirmAgain'); return; } deleteEdited(); return;
     case 'menu': menu(true); return;
     case 'menuclose': menu(false); return;
     case 'nav': go(el.dataset.v); return;
@@ -494,7 +534,8 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.
 document.addEventListener('submit', (e) => {
   e.preventDefault();
   const f = e.target, k = f.dataset.f, D = day(cur), v = (id) => document.getElementById(id).value.trim();
-  if (k === 'hard') { if (!v('h-text')) return; D.hard.push({ id: uid(), time: v('h-time'), text: v('h-text'), done: false }); }
+  if (k === 'edit') { saveEdit(); return; }
+  if (k === 'hard') { if (!v('h-text')) return; D.hard.push({ id: uid(), time: v('h-time'), dur: 60, text: v('h-text'), done: false }); }
   if (k === 'flex') { if (!v('f-text')) return; D.flex.push({ id: uid(), text: v('f-text'), ctx: v('f-ctx'), pri: false, done: false }); }
   if (k === 'budget') { if (!v('b-text')) return; D.budget.push({ id: uid(), text: v('b-text'), min: Math.max(5, +v('b-min') || 60), time: v('b-time'), done: false }); }
   if (k === 'joys') { if (!v('j-text')) return; D.joys.push({ id: uid(), text: v('j-text'), done: false }); }
@@ -508,6 +549,137 @@ document.addEventListener('submit', (e) => {
   render();
   if (focus) document.getElementById(focus)?.focus();
 });
+
+// ---------- editing ----------
+const modal = document.getElementById('modal');
+let E = null;
+function editTarget() {
+  if (!E) return null;
+  const D = day(E.date);
+  if (E.kind === 'hard' || E.kind === 'budget' || E.kind === 'flex' || E.kind === 'joys') return find(D[E.kind], E.id);
+  if (E.kind === 'step') { const g = find(S.goals, E.g); return g && find(g.steps, E.id); }
+  if (E.kind === 'frogitem') return find(S.frogs, E.id);
+  if (E.kind === 'goal') return find(S.goals, E.id);
+  return null;
+}
+const fld = (label, html) => `<label class="fl"><span>${label}</span>${html}</label>`;
+function openEdit(kind, id, g) {
+  E = { kind, id, g, date: cur };
+  const it = editTarget();
+  if (!it) { E = null; return; }
+  armed = '';
+  const txt = (v) => fld(t('fText'), `<input type="text" id="e-text" class="field" value="${esc(v)}" required>`);
+  const date = (v, opt) => fld(t('fDate'), `<input type="date" id="e-date" class="field" value="${esc(v)}" ${opt ? '' : 'required'}>`);
+  let body = '';
+  if (kind === 'hard') {
+    const s0 = toMin(it.time), d0 = it.dur || 60;
+    body = txt(it.text) + date(cur) + `<div class="frow2">${fld(t('fStart'), `<input type="time" id="e-start" class="field" value="${esc(it.time)}" required>`)}${fld(t('fEnd'), `<input type="time" id="e-end" class="field" value="${fromMin(Math.min(s0 + d0, 1439))}" required>`)}</div>`;
+  } else if (kind === 'budget') {
+    body = txt(it.text) + date(cur) + `<div class="frow2">${fld(t('fMin'), `<input type="number" id="e-min" class="field" min="5" step="5" value="${it.min}">`)}${fld(t('fTimeOpt'), `<input type="time" id="e-time" class="field" value="${esc(it.time || '')}">`)}</div>`;
+  } else if (kind === 'flex') {
+    const opts = [...new Set([...S.ctx, it.ctx].filter(Boolean))];
+    body = txt(it.text) + date(cur) + fld(t('ctxLabel'), `<select id="e-ctx" class="field">${opts.map((c) => `<option ${c === it.ctx ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`)
+      + `<label class="fcheck"><input type="checkbox" class="ck" id="e-pri" ${it.pri ? 'checked' : ''}> ${t('fPri')}</label>`;
+  } else if (kind === 'joys' || kind === 'frogitem') {
+    body = txt(it.text);
+  } else if (kind === 'step') {
+    body = txt(it.text) + fld(t('goalLabel'), `<select id="e-goal" class="field">${S.goals.map((x) => `<option value="${x.id}" ${x.id === g ? 'selected' : ''}>${esc(x.title)}</option>`).join('')}</select>`) + date(it.date || '', true);
+  } else if (kind === 'goal') {
+    body = fld(t('goalPh'), `<input type="text" id="e-text" class="field" value="${esc(it.title)}" required>`) + fld(t('whyPh'), `<input type="text" id="e-why" class="field" value="${esc(it.why || '')}">`) + fld(t('due'), `<input type="date" id="e-due" class="field" value="${esc(it.due || '')}">`);
+  }
+  document.getElementById('mpanel').innerHTML = `<form data-f="edit"><div class="panel-top"><b style="font-size:19px">${t('kinds.' + kind)}</b><button type="button" class="btn icon" data-a="eclose" aria-label="${esc(t('close'))}">${ICON.close}</button></div>
+    ${body}<p class="mbtns"><button type="button" class="btn red" data-a="edel">${t('del')}</button><span style="flex:1"></span><button type="button" class="btn" data-a="eclose">${t('cancel')}</button><button class="btn pri">${t('save')}</button></p></form>`;
+  modal.hidden = false;
+  const first = document.getElementById('e-text');
+  if (first && matchMedia('(pointer: fine)').matches) first.focus();
+}
+function closeEdit() { modal.hidden = true; E = null; armed = ''; }
+modal.addEventListener('click', (e) => { if (e.target === modal) closeEdit(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !modal.hidden) closeEdit(); });
+function moveToDay(kind, it, to) {
+  if (!to || to === E.date) return;
+  const from = day(E.date);
+  from[kind] = from[kind].filter((x) => x.id !== it.id);
+  day(to)[kind].push(it);
+}
+function saveEdit() {
+  const it = editTarget();
+  if (!it) { closeEdit(); return; }
+  const v = (id) => { const x = document.getElementById(id); return x ? x.value.trim() : ''; };
+  const text = v('e-text');
+  if (!text) return;
+  const k = E.kind;
+  if (k === 'goal') { it.title = text; it.why = v('e-why'); it.due = v('e-due'); }
+  else it.text = text;
+  if (k === 'hard') {
+    const s0 = toMin(v('e-start')); let e0 = toMin(v('e-end'));
+    if (e0 <= s0) e0 = 1440;
+    it.time = v('e-start'); it.dur = Math.max(15, e0 - s0);
+    moveToDay('hard', it, v('e-date'));
+  }
+  if (k === 'budget') { it.min = Math.max(5, +v('e-min') || it.min); it.time = v('e-time'); moveToDay('budget', it, v('e-date')); }
+  if (k === 'flex') { it.ctx = v('e-ctx'); it.pri = document.getElementById('e-pri').checked; moveToDay('flex', it, v('e-date')); }
+  if (k === 'step') {
+    it.date = v('e-date');
+    const to = v('e-goal');
+    if (to && to !== E.g) { const a = find(S.goals, E.g), b = find(S.goals, to); a.steps = a.steps.filter((x) => x.id !== it.id); b.steps.push(it); }
+  }
+  if (k === 'frogitem') { const T = day(TODAY).frog; if (T.frogId === it.id) T.text = text; }
+  closeEdit(); touch(); render();
+}
+function deleteEdited() {
+  const k = E.kind, D = day(E.date);
+  if (k === 'hard' || k === 'budget' || k === 'flex' || k === 'joys') D[k] = D[k].filter((x) => x.id !== E.id);
+  if (k === 'step') { const g = find(S.goals, E.g); g.steps = g.steps.filter((x) => x.id !== E.id); }
+  if (k === 'frogitem') S.frogs = S.frogs.filter((x) => x.id !== E.id);
+  if (k === 'goal') S.goals = S.goals.filter((x) => x.id !== E.id);
+  closeEdit(); touch(); render();
+}
+
+// ---------- stretching meetings with a finger or the mouse ----------
+// Верхний край меняет начало, нижний — конец, время-«ручка» сдвигает встречу целиком. Шаг — 15 минут.
+let drag = null, suppressClick = false;
+document.addEventListener('pointerdown', (e) => {
+  const h = e.target.closest('[data-rz]');
+  const ev = h && h.closest('.tl-ev');
+  if (!ev || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  e.preventDefault();
+  try { h.setPointerCapture(e.pointerId); } catch (er) { /* old browser */ }
+  drag = { el: ev, mode: h.dataset.rz, y: e.clientY, s: +ev.dataset.s, d: +ev.dataset.d, lo: +ev.closest('.tl').dataset.lo, k: ev.dataset.k, id: ev.dataset.id };
+  drag.ns = drag.s; drag.nd = drag.d; drag.moved = false;
+  ev.classList.add('dragging');
+});
+document.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  e.preventDefault();
+  const dm = Math.round((((e.clientY - drag.y) / HH) * 60) / 15) * 15;
+  let s0 = drag.s, d0 = drag.d;
+  if (drag.mode === 'b') d0 = Math.max(15, Math.min(drag.d + dm, 1440 - s0));
+  else if (drag.mode === 't') { s0 = Math.max(0, Math.min(drag.s + dm, drag.s + drag.d - 15)); d0 = drag.s + drag.d - s0; }
+  else s0 = Math.max(0, Math.min(drag.s + dm, 1440 - d0));
+  if (s0 === drag.ns && d0 === drag.nd) return;
+  drag.ns = s0; drag.nd = d0; drag.moved = true;
+  const el = drag.el;
+  el.style.top = ((s0 / 60 - drag.lo) * HH) + 'px';
+  el.style.height = Math.max((d0 / 60) * HH, 24) + 'px';
+  el.querySelector('.t').textContent = span(s0, d0);
+  if (navigator.vibrate) { try { navigator.vibrate(4); } catch (er) { /* not allowed */ } }
+}, { passive: false });
+function endDrag() {
+  if (!drag) return;
+  const d = drag; drag = null;
+  d.el.classList.remove('dragging');
+  if (!d.moved) return;
+  const D = day(cur), it = find(D[d.k], d.id);
+  if (it) {
+    it.time = fromMin(d.ns);
+    if (d.k === 'hard') it.dur = d.nd; else it.min = d.nd;
+  }
+  suppressClick = true; setTimeout(() => { suppressClick = false; }, 60);
+  touch(); render();
+}
+document.addEventListener('pointerup', endDrag);
+document.addEventListener('pointercancel', endDrag);
 
 // ---------- install prompt (Android / desktop Chrome) ----------
 let deferredInstall = null;
